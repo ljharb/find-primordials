@@ -576,6 +576,24 @@ export function literalCategories(node) {
 }
 
 /**
+ * The value an object pattern destructures, where its position names one. A parameter's
+ * shape is whatever the caller passes, and a nested pattern is reached from its outer one,
+ * so neither names a source here.
+ * @param {ASTNode} node - The ObjectPattern
+ * @param {MaybeNode} parent - Its parent
+ * @returns {MaybeNode}
+ */
+function patternSource(node, parent) {
+	if (parent?.type === 'VariableDeclarator' && parent.id === node) {
+		return parent.init;
+	}
+	if (parent?.type === 'AssignmentExpression' && parent.left === node) {
+		return parent.right;
+	}
+	return null;
+}
+
+/**
  * Whether a member expression accesses a primordial prototype, e.g. `Array.prototype.push`.
  * Only ever called on a MemberExpression.
  * @param {ASTNode} node - The MemberExpression
@@ -1440,10 +1458,56 @@ export function analyzeFile(filePath, options = {}) {
 		});
 	}
 
+	/**
+	 * Report what an object pattern reaches, by treating each key as the member access it
+	 * stands for: `const { isArray } = Array` reaches exactly what `Array.isArray` does.
+	 * @param {ASTNode} pattern - The ObjectPattern
+	 * @param {ASTNode} source - The value being destructured
+	 * @param {ASTNode[]} ancestors - The pattern's ancestors, nearest last
+	 * @returns {void}
+	 */
+	function handlePatternMembers(pattern, source, ancestors) {
+		for (let i = 0; i < pattern.properties.length; i += 1) {
+			const prop = pattern.properties[i];
+			// a rest element takes what is left rather than naming anything, as does a computed key
+			if (prop.type === 'Property' && !prop.computed && prop.key.type === 'Identifier') {
+				const member = /** @type {ASTNode} */ (/** @type {unknown} */ ({
+					computed: false,
+					loc: prop.key.loc,
+					object: source,
+					property: prop.key,
+					range: prop.key.range,
+					type: 'MemberExpression',
+				}));
+				handleMemberExpr(member, ancestors);
+
+				// `const { prototype: { push } } = Array` destructures from `Array.prototype`
+				const { value } = /** @type {{ value: ASTNode }} */ (prop);
+				if (value?.type === 'ObjectPattern') {
+					handlePatternMembers(value, member, ancestors);
+				}
+			}
+		}
+	}
+
+	/**
+	 * Handle an object pattern, reporting the members it destructures.
+	 * @param {ASTNode} node - The ObjectPattern
+	 * @param {ASTNode[]} ancestors - Its ancestors, nearest last
+	 * @returns {void}
+	 */
+	function handleObjectPattern(node, ancestors) {
+		const source = patternSource(node, ancestors[ancestors.length - 1]); // eslint-disable-line no-magic-numbers
+		if (source) {
+			handlePatternMembers(node, source, ancestors);
+		}
+	}
+
 	/** @type {Record<string, (node: ASTNode, ancestors: ASTNode[]) => void>} */
 	const visitors = {
 		Identifier: handleIdentifier,
 		MemberExpression: handleMemberExpr,
+		ObjectPattern: handleObjectPattern,
 		SpreadElement: handleSpread,
 	};
 

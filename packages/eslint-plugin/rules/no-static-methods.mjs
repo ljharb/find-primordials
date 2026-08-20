@@ -1,5 +1,6 @@
 
 import {
+	forEachDestructured,
 	isModuleLevelScope,
 	isShadowed,
 	isRepeatable,
@@ -51,44 +52,59 @@ export default {
 		const ignoreCategories = new Set(Array.isArray(options.ignoreCategories) ? options.ignoreCategories : []);
 		const includeCached = /** @type {boolean} */ (options.includeCached || false);
 
+		/**
+		 * Report a static access, however it was written.
+		 * @param {ASTNode} node - The access, real or synthesized from a pattern
+		 * @param {ASTNode} site - A real node to resolve scope from and report on
+		 * @param {boolean} fixable - Whether an autofix can apply
+		 * @returns {void}
+		 */
+		function check(node, site, fixable) {
+			const staticAccess = isStaticMethodAccess(node);
+			if (!staticAccess) {
+				return;
+			}
+
+			// a parameter or local called `Object` is not `Object`
+			if (isShadowed(context, site, staticAccess.globalName)) {
+				return;
+			}
+
+			// Check ignore config
+			if (ignoreNames.has(staticAccess.methodName)) {
+				return;
+			}
+			if (ignoreCategories.has(staticAccess.globalName)) {
+				return;
+			}
+
+			if (!includeCached && isModuleLevelScope(context, site)) {
+				return; // Safe - reached once, at module load
+			}
+
+			context.report({
+				data: {
+					global: staticAccess.globalName,
+					method: staticAccess.methodName,
+				},
+				fix: fixable ? getStaticMethodFix(node, staticAccess, context) : null,
+				messageId: staticAccess.isProperty ? 'staticProperty' : 'staticMethod',
+				node: site,
+			});
+		}
+
 		return {
 			/** @param {ASTNode} node - The member expression */
 			MemberExpression(node) {
-				const staticAccess = isStaticMethodAccess(node);
-				if (!staticAccess) {
-					return;
-				}
-
-				// a parameter or local called `Object` is not `Object`
-				if (isShadowed(context, node, staticAccess.globalName)) {
-					return;
-				}
-
-				// Check ignore config
-				if (ignoreNames.has(staticAccess.methodName)) {
-					return;
-				}
-				if (ignoreCategories.has(staticAccess.globalName)) {
-					return;
-				}
-
-				const isModuleLevel = isModuleLevelScope(context, node);
-				if (!includeCached && isModuleLevel) {
-					return; // Safe - reached once, at module load
-				}
-
-				// Check for autofix opportunity
-				const fix = getStaticMethodFix(node, staticAccess, context);
-
-				context.report({
-					data: {
-						global: staticAccess.globalName,
-						method: staticAccess.methodName,
-					},
-					fix,
-					messageId: staticAccess.isProperty ? 'staticProperty' : 'staticMethod',
-					node,
-				});
+				check(node, node, true);
+			},
+			/** @param {ASTNode} node - The object pattern */
+			ObjectPattern(node) {
+				/*
+				 * `const { keys } = Object` reaches what `Object.keys` reaches. There is no
+				 * call to rewrite, so no fix is offered for it.
+				 */
+				forEachDestructured(node, (member, key) => check(member, key, false));
 			},
 		};
 	},

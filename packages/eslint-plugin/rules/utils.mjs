@@ -220,6 +220,71 @@ export function isShadowed(context, node, name) {
 }
 
 /**
+ * The value an object pattern destructures, where its position names one. A parameter's
+ * shape is whatever the caller passes, and a nested pattern is reached from its outer one,
+ * so neither names a source here.
+ * @param {ASTNode} node - The ObjectPattern
+ * @returns {ASTNode | undefined}
+ */
+function patternSource(node) {
+	const { parent } = node;
+	if (parent?.type === 'VariableDeclarator' && parent.id === node) {
+		return parent.init;
+	}
+	if (parent?.type === 'AssignmentExpression' && parent.left === node) {
+		return parent.right;
+	}
+	return undefined;
+}
+
+/**
+ * Visit each member an object pattern destructures, as the member access it stands for:
+ * `const { isArray } = Array` reaches exactly what `Array.isArray` does. The visitor gets
+ * that synthesized access and the real key node to report and resolve scope from.
+ * @param {ASTNode} pattern - The ObjectPattern
+ * @param {(member: ASTNode, key: ASTNode) => void} visit - What to do with each
+ * @returns {void}
+ */
+export function forEachDestructured(pattern, visit) {
+	const source = patternSource(pattern);
+	if (!source) {
+		return;
+	}
+
+	/**
+	 * @param {ASTNode} node - The pattern to walk
+	 * @param {ASTNode} from - What it destructures
+	 * @returns {void}
+	 */
+	function walk(node, from) {
+		for (let i = 0; i < node.properties.length; i += 1) {
+			const prop = node.properties[i];
+			// a rest element takes what is left rather than naming anything, as does a computed key
+			if (prop.type === 'Property' && !prop.computed && prop.key.type === 'Identifier') {
+				const member = /** @type {ASTNode} */ (/** @type {unknown} */ ({
+					computed: false,
+					loc: prop.key.loc,
+					object: from,
+					parent: node.parent,
+					property: prop.key,
+					range: prop.key.range,
+					type: 'MemberExpression',
+				}));
+				visit(member, prop.key);
+
+				// `const { prototype: { push } } = Array` destructures from `Array.prototype`
+				const { value } = /** @type {{ value: ASTNode }} */ (prop);
+				if (value?.type === 'ObjectPattern') {
+					walk(value, member);
+				}
+			}
+		}
+	}
+
+	walk(pattern, source);
+}
+
+/**
  * Get a node's type string from ESLint's TypeScript parser services, if available.
  * @param {RuleContext} context - The rule context
  * @param {ASTNode} node - The node

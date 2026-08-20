@@ -1,6 +1,7 @@
 
 import {
 	allInstanceMethods,
+	forEachDestructured,
 	ambiguousInstanceMethods,
 	getTypeFromServices,
 	isModuleLevelScope,
@@ -83,17 +84,17 @@ function getInstanceMethodFix(node, methodName, certainty, context) {
 /**
  * Report a prototype access, unless it is safe module-level caching.
  * @param {RuleContext} context - The rule context
- * @param {ASTNode} node - The MemberExpression node
  * @param {{ globalName: string, methodName: (string | null) }} protoAccess - The prototype access info
  * @param {boolean} includeCached - Whether to report the caching too
+ * @param {ASTNode} site - A real node to resolve scope from and report on
  * @returns {boolean}
  */
-function handlePrototypeAccess(context, node, protoAccess, includeCached) {
-	if (isShadowed(context, node, protoAccess.globalName)) {
+function handlePrototypeAccess(context, protoAccess, includeCached, site) {
+	if (isShadowed(context, site, protoAccess.globalName)) {
 		return true; // a local `Array` is not `Array`
 	}
 
-	const isModuleLevel = isModuleLevelScope(context, node);
+	const isModuleLevel = isModuleLevelScope(context, site);
 	if (!includeCached && isModuleLevel) {
 		return true; // Safe - reached once, at module load
 	}
@@ -104,7 +105,7 @@ function handlePrototypeAccess(context, node, protoAccess, includeCached) {
 			method: protoAccess.methodName,
 		},
 		messageId: 'prototypeAccess',
-		node,
+		node: site,
 	});
 	return true;
 }
@@ -181,103 +182,122 @@ export default {
 		const ignoreNames = new Set(Array.isArray(options.ignoreNames) ? options.ignoreNames : []);
 		const ignoreCategories = new Set(Array.isArray(options.ignoreCategories) ? options.ignoreCategories : []);
 
+		/**
+		 * Report an instance-method or prototype access, however it was written.
+		 * @param {ASTNode} node - The access, real or synthesized from a pattern
+		 * @param {ASTNode} site - A real node to resolve scope from and report on
+		 * @param {boolean} fixable - Whether an autofix can apply
+		 * @returns {void}
+		 */
+		function check(node, site, fixable) {
+			// Check for prototype access: Array.prototype.push
+			const protoAccess = isPrototypeAccess(node);
+			if (protoAccess) {
+				// Check ignore config for prototype access
+				if (ignoreNames.has(protoAccess.methodName)) {
+					return;
+				}
+				if (ignoreCategories.has(protoAccess.globalName)) {
+					return;
+				}
+				handlePrototypeAccess(context, protoAccess, includeCached, site);
+				return;
+			}
+
+			/*
+			 * `Object.keys` is a static access, not `Map.prototype.keys` reached on a
+			 * receiver that happens to be named `Object`.
+			 */
+			if (isStaticMethodAccess(node)) {
+				return;
+			}
+
+			// Check for instance method access
+			if (node.property.type !== 'Identifier') {
+				return;
+			}
+
+			const methodName = node.property.name;
+
+			// Check if method name is ignored
+			if (ignoreNames.has(methodName)) {
+				return;
+			}
+
+			const categories = allInstanceMethods.get(methodName);
+			if (!categories) {
+				return;
+			}
+
+			const isAmbiguous = ambiguousInstanceMethods.has(methodName);
+
+			const result = determineCertainty(context, node, categories, isAmbiguous);
+			if (result.skip) {
+				return;
+			}
+
+			/*
+			 * Ignore by the category the receiver resolved to, and - where nothing
+			 * resolved - only once every category the name could belong to is ignored.
+			 * Ignoring `Array` should not silence the `TypedArray` call that merely
+			 * shares a method name with it.
+			 */
+			const ignored = result.detectedCategory
+				? ignoreCategories.has(result.detectedCategory)
+				: categories.every((cat) => ignoreCategories.has(cat));
+			if (ignored) {
+				return;
+			}
+
+			/*
+			 * Reading `row.test` without calling it says nothing on its own: plenty of
+			 * objects carry a data property that happens to be named after a method.
+			 * A call at least reaches something callable, but a bare read needs the
+			 * object's type to say it is a primordial - the name alone cannot.
+			 */
+			if (!isCalled(node, node.parent) && !result.typed) {
+				return;
+			}
+
+			/*
+			 * Reaching a primordial at module load gets the pristine one, whatever shape
+			 * the reach takes - `$call.bind($push)` is a reach, and it is the fix.
+			 */
+			const isModuleLevel = isModuleLevelScope(context, site);
+			if (!includeCached && isModuleLevel) {
+				return; // Safe - reached once, at module load
+			}
+
+			if (result.certainty === CERTAINTY_UNCERTAIN && allowUncertain) {
+				return;
+			}
+
+			const fix = fixable ? getInstanceMethodFix(node, methodName, result.certainty, context) : null;
+
+			context.report({
+				data: {
+					// the type it actually is, where that says more than the category
+					category: result.receiver || result.detectedCategory || categories.join('/'),
+					method: methodName,
+				},
+				fix,
+				messageId: result.certainty === CERTAINTY_CERTAIN ? 'instanceMethod' : 'instanceMethodUncertain',
+				node: site,
+			});
+		}
+
 		return {
 			/** @param {ASTNode} node - The member expression */
 			MemberExpression(node) {
-				// Check for prototype access: Array.prototype.push
-				const protoAccess = isPrototypeAccess(node);
-				if (protoAccess) {
-					// Check ignore config for prototype access
-					if (ignoreNames.has(protoAccess.methodName)) {
-						return;
-					}
-					if (ignoreCategories.has(protoAccess.globalName)) {
-						return;
-					}
-					handlePrototypeAccess(context, node, protoAccess, includeCached);
-					return;
-				}
-
+				check(node, node, true);
+			},
+			/** @param {ASTNode} node - The object pattern */
+			ObjectPattern(node) {
 				/*
-				 * `Object.keys` is a static access, not `Map.prototype.keys` reached on a
-				 * receiver that happens to be named `Object`.
+				 * `const { push } = Array.prototype` reaches what `Array.prototype.push`
+				 * reaches. There is no call to rewrite, so no fix is offered for it.
 				 */
-				if (isStaticMethodAccess(node)) {
-					return;
-				}
-
-				// Check for instance method access
-				if (node.property.type !== 'Identifier') {
-					return;
-				}
-
-				const methodName = node.property.name;
-
-				// Check if method name is ignored
-				if (ignoreNames.has(methodName)) {
-					return;
-				}
-
-				const categories = allInstanceMethods.get(methodName);
-				if (!categories) {
-					return;
-				}
-
-				const isAmbiguous = ambiguousInstanceMethods.has(methodName);
-
-				const result = determineCertainty(context, node, categories, isAmbiguous);
-				if (result.skip) {
-					return;
-				}
-
-				/*
-				 * Ignore by the category the receiver resolved to, and - where nothing
-				 * resolved - only once every category the name could belong to is ignored.
-				 * Ignoring `Array` should not silence the `TypedArray` call that merely
-				 * shares a method name with it.
-				 */
-				const ignored = result.detectedCategory
-					? ignoreCategories.has(result.detectedCategory)
-					: categories.every((cat) => ignoreCategories.has(cat));
-				if (ignored) {
-					return;
-				}
-
-				/*
-				 * Reading `row.test` without calling it says nothing on its own: plenty of
-				 * objects carry a data property that happens to be named after a method.
-				 * A call at least reaches something callable, but a bare read needs the
-				 * object's type to say it is a primordial - the name alone cannot.
-				 */
-				if (!isCalled(node, node.parent) && !result.typed) {
-					return;
-				}
-
-				/*
-				 * Reaching a primordial at module load gets the pristine one, whatever shape
-				 * the reach takes - `$call.bind($push)` is a reach, and it is the fix.
-				 */
-				const isModuleLevel = isModuleLevelScope(context, node);
-				if (!includeCached && isModuleLevel) {
-					return; // Safe - reached once, at module load
-				}
-
-				if (result.certainty === CERTAINTY_UNCERTAIN && allowUncertain) {
-					return;
-				}
-
-				const fix = getInstanceMethodFix(node, methodName, result.certainty, context);
-
-				context.report({
-					data: {
-						// the type it actually is, where that says more than the category
-						category: result.receiver || result.detectedCategory || categories.join('/'),
-						method: methodName,
-					},
-					fix,
-					messageId: result.certainty === CERTAINTY_CERTAIN ? 'instanceMethod' : 'instanceMethodUncertain',
-					node,
-				});
+				forEachDestructured(node, (member, key) => check(member, key, false));
 			},
 		};
 	},

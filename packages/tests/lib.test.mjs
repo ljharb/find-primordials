@@ -470,6 +470,56 @@ test('analyzeFile - includeCached reports what module-level caching hides', (t) 
 	t.end();
 });
 
+test('analyzeFile - destructuring reaches what the member access reaches', (t) => {
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'primordials-destructure-'));
+	let counter = 0;
+
+	function findingsFor(code, options) {
+		counter += 1;
+		const testFile = path.join(tmpDir, `d${counter}.js`);
+		fs.writeFileSync(testFile, code);
+		return analyzeFile(testFile, { includeStatic: true, ...options }).findings;
+	}
+
+	function inFn(body) {
+		return `function fn(untyped) {\n\t${body}\n}`;
+	}
+
+	// `const { isArray } = Array` reaches exactly what `Array.isArray` reaches
+	const named = findingsFor(inFn('const { isArray } = Array; return isArray;'));
+	t.equal(named.length, 1, 'one finding'); // eslint-disable-line no-magic-numbers
+	t.equal(named[0].name, 'Array.isArray', 'names the static it destructures');
+	t.equal(named[0].type, 'staticMethod', 'and reports it as one');
+
+	t.equal(findingsFor(inFn('const { isArray: a } = Array; return a;'))[0]?.name, 'Array.isArray', 'renaming the binding changes nothing');
+	t.deepEqual(
+		findingsFor(inFn('const { keys, values } = Object; return [keys, values];')).map((f) => f.name),
+		['Object.keys', 'Object.values'],
+		'every key is its own reach',
+	);
+	t.equal(findingsFor(inFn('const { MAX_SAFE_INTEGER } = Number; return MAX_SAFE_INTEGER;'))[0]?.type, 'staticProperty', 'a static property too');
+	t.equal(findingsFor(inFn('const { push } = Array.prototype; return push;'))[0]?.name, 'Array.prototype.push', 'and a prototype access');
+	t.equal(findingsFor(inFn('const { prototype: { push } } = Array; return push;'))[0]?.name, 'Array.prototype.push', 'reached through a nested pattern');
+	t.equal(findingsFor(inFn('let isArray; ({ isArray } = Array); return isArray;'))[0]?.name, 'Array.isArray', 'assigning rather than declaring is the same reach');
+
+	// a typed receiver resolves the instance method, an untyped one is a bare read
+	t.equal(findingsFor('/** @type {string[]} */\nvar rows = [];\nfunction fn() { const { map } = rows; return map; }')[0]?.category, 'Array', 'a typed receiver resolves the method');
+	t.equal(findingsFor(inFn('const { map } = untyped; return map;')).length, 0, 'an untyped one is a bare read, and says nothing'); // eslint-disable-line no-magic-numbers
+
+	// nothing here names a source the pattern could reach through
+	t.equal(findingsFor('function fn({ isArray }) { return isArray; }').length, 0, 'a parameter is whatever the caller passes'); // eslint-disable-line no-magic-numbers
+	t.equal(findingsFor(inFn('const { ...rest } = Object; return rest;')).length, 0, 'a rest element names nothing'); // eslint-disable-line no-magic-numbers
+	t.equal(findingsFor('function fn(k) { const { [k]: v } = Object; return v; }').length, 0, 'and neither does a computed key'); // eslint-disable-line no-magic-numbers
+	t.equal(findingsFor('function fn(Array) { const { isArray } = Array; return isArray; }').length, 0, 'a shadowed global is not the global'); // eslint-disable-line no-magic-numbers
+
+	// caching at module load is still the fix, however it is spelled
+	t.equal(findingsFor('const { isArray } = Array;\nmodule.exports = isArray;').length, 0, 'destructuring at module level is caching'); // eslint-disable-line no-magic-numbers
+	t.equal(findingsFor('const { isArray } = Array;\nmodule.exports = isArray;', { includeCached: true })[0]?.name, 'Array.isArray', 'which includeCached surfaces');
+
+	fs.rmSync(tmpDir, { recursive: true });
+	t.end();
+});
+
 test('analyzeFile - a literal receiver names its own type', (t) => {
 	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'primordials-literals-'));
 	let counter = 0;

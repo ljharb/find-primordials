@@ -143,6 +143,14 @@ Reaching a primordial at module load gets the pristine one, so module level is n
 Caching a method does not make reaching `.call` on it safe: `$push.call(arr, x)` reaches `Function.prototype.call` every time it runs, so `call`, `apply`, and `bind` are reported like any other `Function` method.
 A call-bound function carries no properties of its own - it is invoked as `cached(a, b)`, never `cached.call(a, b)` - so bind at module level and invoke the result directly, and no call site reaches a primordial.
 
+
+### Destructuring
+
+A key destructured off a primordial reaches the same thing naming it would, and is reported the same way: `const { isArray } = Array` is `Array.isArray`, `const { push } = Array.prototype` is `Array.prototype.push`, and `const { map } = rows` is `rows.map` - resolved by `rows`'s type, and left alone without one, like any bare read.
+Renaming the binding, assigning rather than declaring, and nesting (`const { prototype: { push } } = Array`) all reach the same thing.
+
+A pattern that names no source reaches nothing: a parameter's shape is whatever the caller passes, a rest element takes what is left, and a computed key is an expression of its own.
+
 ### Type Resolution
 
 A method name that more than one primordial owns - `join` is on both `Array` and `TypedArray`, `slice` on five - can only be pinned down by the receiver's type, so that is where a finding's certainty comes from.

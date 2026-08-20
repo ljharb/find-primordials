@@ -221,6 +221,60 @@ test('no-instance-methods - a static access is not an instance method', (t) => {
 	t.end();
 });
 
+test('destructuring reaches what the member access reaches', (t) => {
+	const STATIC = { 'find-primordials/no-static-methods': 'error' };
+	const INSTANCE = { 'find-primordials/no-instance-methods': 'error' };
+
+	function inFn(body) {
+		return `function fn(untyped) {\n\t${body}\n}`;
+	}
+
+	t.test('a static reached by destructuring', (st) => {
+		const messages = lint(inFn('const { isArray } = Array; return isArray;'), STATIC);
+		st.equal(messages.length, 1, 'one report');
+		st.equal(messages[0].messageId, 'staticMethod', 'as a static method');
+		st.ok(messages[0].message.includes('Array.isArray'), 'naming what it reached');
+
+		st.equal(lint(inFn('const { isArray: a } = Array; return a;'), STATIC).length, 1, 'renaming the binding changes nothing');
+		st.equal(lint(inFn('const { keys, values } = Object; return [keys, values];'), STATIC).length, 2, 'every key is its own reach');
+		st.equal(lint(inFn('const { MAX_SAFE_INTEGER } = Number; return MAX_SAFE_INTEGER;'), STATIC)[0]?.messageId, 'staticProperty', 'a static property too');
+		st.equal(lint(inFn('let isArray; ({ isArray } = Array); return isArray;'), STATIC).length, 1, 'assigning rather than declaring is the same reach');
+		st.end();
+	});
+
+	t.test('a prototype reached by destructuring', (st) => {
+		st.equal(lint(inFn('const { push } = Array.prototype; return push;'), INSTANCE)[0]?.messageId, 'prototypeAccess', 'directly');
+		st.equal(lint(inFn('const { prototype: { push } } = Array; return push;'), INSTANCE)[0]?.messageId, 'prototypeAccess', 'and through a nested pattern');
+		st.end();
+	});
+
+	t.test('an instance method reached by destructuring', (st) => {
+		// a literal receiver names its own type, so the read resolves without type information
+		const messages = lint('function fn() { const { map } = [1, 2]; return map; }', INSTANCE);
+		st.equal(messages.length, 1, 'one report');
+		st.equal(messages[0].messageId, 'instanceMethod', 'as a certain instance method');
+		st.ok(messages[0].message.includes('Array'), 'resolved to Array');
+		st.end();
+	});
+
+	t.test('patterns that name no source', (st) => {
+		st.equal(lint('function fn({ isArray }) { return isArray; }', STATIC).length, 0, 'a parameter is whatever the caller passes');
+		st.equal(lint(inFn('const { ...rest } = Object; return rest;'), STATIC).length, 0, 'a rest element names nothing');
+		st.equal(lint('function fn(k) { const { [k]: v } = Object; return v; }', STATIC).length, 0, 'and neither does a computed key');
+		st.equal(lint('function fn(Array) { const { isArray } = Array; return isArray; }', STATIC).length, 0, 'a shadowed global is not the global');
+		st.end();
+	});
+
+	t.test('caching at module load is still the fix, however it is spelled', (st) => {
+		const code = 'const { isArray } = Array;\nmodule.exports = isArray;';
+		st.equal(lint(code, STATIC).length, 0, 'silent by default');
+		st.equal(lint(code, { 'find-primordials/no-static-methods': ['error', { includeCached: true }] }).length, 1, 'and surfaced by includeCached');
+		st.end();
+	});
+
+	t.end();
+});
+
 test('includeCached reports what module-level caching hides', (t) => {
 	/*
 	 * Caching at module load is the fix these rules report, so it is not itself reported -
