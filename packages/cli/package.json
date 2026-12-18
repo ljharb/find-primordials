@@ -41,9 +41,9 @@
 		"url": "https://github.com/sponsors/ljharb"
 	},
 	"dependencies": {
-		"find-primordials": "^1.0.0",
-		"ignore": "^7.0.6",
-		"pargs": "^1.4.2"
+		"find-primordials": "^1.1.0",
+		"ignore": "^7.0.18",
+		"pargs": "^1.8.1"
 	},
 	"devDependencies": {
 		"auto-changelog": "^2.7.0",
