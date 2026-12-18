@@ -27,10 +27,10 @@
 	},
 	"homepage": "https://github.com/ljharb/find-primordials#readme",
 	"devDependencies": {
-		"@arethetypeswrong/cli": "^0.18.5",
-		"@ljharb/eslint-config": "^22.2.3",
+		"@arethetypeswrong/cli": "^0.18.6",
+		"@ljharb/eslint-config": "^22.2.5",
 		"@ljharb/tsconfig": "^0.3.2",
-		"@types/node": "^24.13.3",
+		"@types/node": "^24.19.5",
 		"c8": "^12.0.0",
 		"eslint": "^9.39.5 || ^10.7.0",
 		"typescript": "^6.0.3"

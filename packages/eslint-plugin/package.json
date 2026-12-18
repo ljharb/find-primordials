@@ -47,12 +47,12 @@
 	},
 	"devDependencies": {
 		"@eslint/core": "^1.2.1",
-		"auto-changelog": "^2.6.0",
+		"auto-changelog": "^2.7.0",
 		"eslint": "^9.39.5 || ^10.7.0",
-		"eslint-doc-generator": "^3.7.0",
+		"eslint-doc-generator": "^3.7.1",
 		"in-publish": "^2.0.1",
-		"npmignore": "^0.3.5",
-		"safe-publish-latest": "^2.0.0",
+		"npmignore": "^0.3.6",
+		"safe-publish-latest": "^3.0.0",
 		"typescript": "^6.0.3"
 	},
 	"peerDependencies": {

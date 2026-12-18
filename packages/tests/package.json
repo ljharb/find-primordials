@@ -12,7 +12,7 @@
 		"eslint-plugin-find-primordials": "*",
 		"find-primordials": "*",
 		"find-primordials-cli": "*",
-		"tape": "^5.10.2"
+		"tape": "^5.11.0"
 	},
 	"engines": {
 		"node": "^24.18 || >= 26.5"
