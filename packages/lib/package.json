@@ -45,10 +45,10 @@
 		"url": "https://github.com/sponsors/ljharb"
 	},
 	"dependencies": {
-		"@typescript-eslint/parser": "^8.65.0",
-		"@typescript-eslint/typescript-estree": "^8.65.0",
+		"@typescript-eslint/parser": "^8.76.0",
+		"@typescript-eslint/typescript-estree": "^8.76.0",
 		"minimatch": "^10.2.6",
-		"traverse": "^0.6.11"
+		"traverse": "^0.6.14"
 	},
 	"devDependencies": {
 		"@types/traverse": "^0.6.37",
